@@ -474,6 +474,7 @@ let chatW = +localStorage.getItem("chatw") || 320;
 const sizeChat = (w) => {
   chatW = w;
   // on screen: at least 260px, and the room keeps some width too
+  if (bar("panel").classList.contains("mini")) return document.documentElement.style.setProperty("--chat", "52px");
   const shown = Math.round(Math.max(260, Math.min(w, innerWidth - bar("side").offsetWidth - 300)));
   document.documentElement.style.setProperty("--chat", shown + "px");
   bar("grip").setAttribute("aria-valuenow", shown);
@@ -503,6 +504,22 @@ bar("grip").onkeydown = (e) => {
 };
 addEventListener("resize", () => sizeChat(chatW));
 sizeChat(chatW);
+// ---- chat panel: fold to a thin strip; remembered ----
+const foldChat = (mini) => {
+  bar("panel").classList.toggle("mini", mini);
+  const b = bar("chfold");
+  b.textContent = mini ? "«" : "»";
+  b.title = mini ? "ขยายแชท" : "หุบแชท";
+  b.setAttribute("aria-label", b.title);
+  b.setAttribute("aria-expanded", !mini);
+  sizeChat(chatW);
+};
+bar("chfold").onclick = () => {
+  const mini = !bar("panel").classList.contains("mini");
+  localStorage.setItem("chatmini", mini ? "1" : "0");
+  foldChat(mini);
+};
+foldChat(localStorage.getItem("chatmini") == "1");
 // ---- "agent finished" sound: two generated notes, no audio files ----
 let soundOn = localStorage.getItem("sound") != "0",
   audio = null;

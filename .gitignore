@@ -1,0 +1,13 @@
+# secrets: the token that lets the page drive agents on this machine
+.office-token
+claude-hooks.json
+.claude/settings.json
+.claude/settings.local.json
+
+# paths that only make sense on this machine
+.office-config.json
+.office-workspaces.json
+
+# files attached in the chat, and test output
+.office-uploads/
+.playwright-mcp/

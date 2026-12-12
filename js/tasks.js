@@ -371,6 +371,96 @@ if (window.BRIDGE_TOKEN) {
     );
   };
 
+  // ---- overview in the chat panel: what is running or waiting, and how many cards have each sub-status ----
+  const ov = el("div"),
+    tabs = [btn("แชท", () => view(false)), btn("ภาพรวม", () => view(true))];
+  let ovSig = "";
+  ov.id = "ov";
+  ov.hidden = true;
+  bar("pr").before(ov);
+  bar("chfold").before(...tabs);
+  tabs.forEach((t) => (t.className = "tab"));
+  // ring order and colours; "wait" is the dim remainder
+  const RING = [
+    ["done", "#5be0ff", "เสร็จแล้ว"],
+    ["pass", "#5cc48a", "ผ่านการทดสอบ"],
+    ["busy", "#9d8cff", "กำลังทำ"],
+    ["retest", "#ffd166", "รอรีเทส"],
+    ["fail", "#ff6b6b", "ไม่ผ่านการทดสอบ"],
+    ["wait", "#46526a", "รอเริ่มงาน"],
+  ];
+  const draws = (b) => {
+    const running = new Set(b.running),
+      kind = (c) => (running.has(c.id) ? "busy" : c.sub || "wait"),
+      n = Object.fromEntries(RING.map(([k]) => [k, b.cards.filter((c) => kind(c) == k).length])),
+      total = b.cards.length,
+      ring = el("div", "ring", el("b", "", (total ? Math.round(((n.done + n.pass) / total) * 100) : 0) + "%"), el("small", "", total + " งาน")),
+      shown = RING.filter(([k]) => n[k]);
+    let at = 0;
+    ring.style.background = shown.length ? "conic-gradient(" + shown.map(([k, color]) => color + " " + at + "% " + (at += (n[k] / total) * 100) + "%").join(",") + ")" : "#46526a";
+    const legend = el(
+      "div",
+      "legend",
+      ...shown.map(([k, color, label]) => {
+        const row = el("div", "", el("i"), el("span", "", label), el("b", "", String(n[k])));
+        row.firstChild.style.background = color;
+        return row;
+      }),
+    );
+    const bad = b.cards.filter((c) => kind(c) == "fail" || kind(c) == "retest"),
+      // the order the queue runs in: steps left to right, then top to bottom
+      queued = (name) => b.columns.filter((o) => o.agent == name).flatMap((o) => b.cards.filter((c) => c.col == o.id && c.queued && !running.has(c.id))),
+      team = workers().map((a) => {
+        const doing = b.cards.filter((c) => running.has(c.id) && b.columns.find((o) => o.id == c.col)?.agent == a.n),
+          next = queued(a.n),
+          face = el("div", "face"),
+          who = el("div", "who", el("b", "", a.n), el("small", "", STATES[a.s].t + " · คิว " + next.length));
+        face.innerHTML = svg(a); // our own sprite markup, nothing typed by anyone
+        // experience bar: how many of the cards in this agent's steps are done or passed
+        const mine = b.cards.filter((c) => b.columns.find((o) => o.id == c.col)?.agent == a.n),
+          won = mine.filter((c) => !running.has(c.id) && (c.sub == "done" || c.sub == "pass")).length,
+          exp = el("div", "exp", el("i"));
+        exp.firstChild.style.width = (mine.length ? (won / mine.length) * 100 : 0) + "%";
+        who.append(exp, el("small", "", "EXP " + won + "/" + mine.length));
+        who.append(...doing.map((c) => el("small", "doing", "⚙️ " + c.title)), ...next.map((c, k) => el("small", "", "⏳ " + (k + 1) + ". " + c.title)));
+        return el("div", a.s == "work" ? "mate work" : "mate", face, who);
+      });
+    ov.replaceChildren(
+      el("div", "donut", ring, legend),
+      el("h3", "", "⚔️ ภารกิจต้องแก้"),
+      ...(bad.length
+        ? bad.map((c) => el("div", "alert " + kind(c), el("b", "", c.title), el("small", "", SUBS[c.sub])))
+        : [el("small", "", "🎉 เคลียร์หมดแล้ว")]),
+      el("h3", "", "🛡️ ปาร์ตี้"),
+      ...(team.length ? team : [el("small", "", "ยังไม่มี agent ในห้อง")]),
+    );
+  };
+  const overview = async () => {
+    const w = bar("ws").value;
+    if (ov.hidden || !w || bar("panel").classList.contains("mini")) return;
+    try {
+      const r = await fetch("/tasks?ws=" + encodeURIComponent(w), { headers: { "X-Token": BRIDGE_TOKEN } });
+      if (!r.ok) throw new Error((await r.text()) || r.status);
+      const text = await r.text(),
+        sig = w + text + workers().map((a) => a.n + a.s).join();
+      if (sig == ovSig) return;
+      draws(JSON.parse(text));
+      ovSig = sig;
+    } catch (e) {
+      ovSig = "";
+      ov.replaceChildren("⚠️ " + e.message);
+    }
+  };
+  const view = (on) => {
+    ov.hidden = !on;
+    bar("panel").classList.toggle("ov", on);
+    tabs.forEach((t, k) => t.setAttribute("aria-pressed", k == +on));
+    localStorage.setItem("chatview", on ? "ov" : "chat");
+    overview();
+  };
+  view(localStorage.getItem("chatview") == "ov");
+  setInterval(overview, 2000);
+
   bar("tkbtn").hidden = false;
   bar("tkbtn").onclick = () => {
     ws = bar("ws").value;

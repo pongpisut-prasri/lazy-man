@@ -853,7 +853,9 @@ http
         const out = q.method == "POST" ? writeTasks(j.ws, j) : readTasks()[j.ws] || { rev: 0, columns: [], cards: [] };
         if (!out) return end(409, "stale");
         r.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-        return r.end(JSON.stringify(out));
+        // which cards have a job right now, for the page's overview
+        const running = [...cardOf.values()].filter((v) => v.ws == j.ws).map((v) => v.card);
+        return r.end(JSON.stringify({ ...out, running }));
       } catch (e) {
         return end(500, e.message);
       }
