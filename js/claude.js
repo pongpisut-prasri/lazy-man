@@ -672,6 +672,12 @@ if (window.BRIDGE_TOKEN) {
       body = bar("docbody");
     const shown = /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(p)
       ? Promise.resolve(body.replaceChildren(Object.assign(new Image(), { src: url, alt: p })))
+      : /\.(xlsx?|docx?|pdf)$/i.test(p)
+      ? Promise.resolve(
+          body.replaceChildren(
+            Object.assign(document.createElement("a"), { href: url, download: p.split("/").pop(), textContent: "⬇ ดาวน์โหลด " + p.split("/").pop() }),
+          ),
+        )
       : fetch(url).then(async (r) => {
           const t = await r.text();
           if (!r.ok) throw t;

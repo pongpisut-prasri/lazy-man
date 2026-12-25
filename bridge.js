@@ -110,7 +110,7 @@ const browse = (title) => {
   return r;
 };
 
-// ---- files agents create: copy them to the output folder (asked for the first time, kept in .office-config.json) ----
+// ---- result files agents create: copy them to the output folder (asked for the first time, kept in .office-config.json) ----
 const CFG = path.join(DIR, ".office-config.json");
 let cfg = {};
 try {
@@ -124,7 +124,7 @@ const note = (id, text) => {
   if (agents.has(id)) upd(id, { note: text });
 };
 // found by scanning the workspace, so a file counts however the agent made it (Write, shell, subagent)
-const newFiles = (dir, since, when = "birthtimeMs", out = [], depth = 0) => {
+const newFiles = (dir, since, when = "birthtimeMs", want, out = [], depth = 0) => {
   if (depth > 6 || out.length >= 50 || (depth && dir == cfg.outDir)) return out;
   let list = [];
   try {
@@ -133,10 +133,10 @@ const newFiles = (dir, since, when = "birthtimeMs", out = [], depth = 0) => {
   for (const e of list) {
     if (e.name[0] == "." || e.name == "node_modules") continue;
     const f = path.join(dir, e.name);
-    if (e.isDirectory()) newFiles(f, since, when, out, depth + 1);
+    if (e.isDirectory()) newFiles(f, since, when, want, out, depth + 1);
     else if (e.isFile())
       try {
-        if (fs.statSync(f)[when] >= since - 2000) out.push(f);
+        if ((!want || want(f)) && fs.statSync(f)[when] >= since - 2000) out.push(f);
       } catch {}
   }
   return out;
@@ -163,7 +163,7 @@ const flush = () => {
 };
 const keep = async (id, cwd, since) => {
   if (cfg.outDir && !path.relative(cfg.outDir, cwd)) return; // output folder is the workspace: the files are already there
-  const made = newFiles(cwd, since); // new files only, not edits
+  const made = newFiles(cwd, since, "birthtimeMs", (f) => isResult(path.relative(cwd, f).split(path.sep).join("/"))); // new results only: not edits, not code
   if (!made.length) return;
   waiting.push({ id, cwd, made });
   if (!cfg.outDir || !isDir(cfg.outDir)) {
@@ -176,6 +176,20 @@ const keep = async (id, cwd, since) => {
     if (p && isDir(p)) setOut(p);
   }
   flush();
+};
+// cards and the output folder take results only (reports, test sheets, documents), not the source and build files a job touched
+const isResult = (p) =>
+  /\.(md|xlsx?|docx?|pdf|csv)$/i.test(p) &&
+  !/(^|\/)(build|target|dist|out|node_modules)\/|(^|\/)(readme\.md$|~\$)/i.test(p);
+// results may be saved in the output folder, outside the workspace: listed as "@out/<path>"
+const OUT = "@out/";
+const results = (cwd, since) => {
+  const scan = (root, prefix) => {
+    const rel = (f) => prefix + path.relative(root, f).split(path.sep).join("/");
+    return newFiles(root, since, "mtimeMs", (f) => isResult(rel(f)) && inside(root, f)).map(rel);
+  };
+  const apart = cfg.outDir && isDir(cfg.outDir) && path.relative(cfg.outDir, cwd);
+  return [...(apart ? scan(cfg.outDir, OUT) : []), ...scan(cwd, "")];
 };
 // desks, rooms and agent looks: the page's settings, kept in a file so they survive another browser or cleared data
 const LAYOUT = path.join(DIR, ".office-layout.json"),
@@ -285,6 +299,8 @@ const TYPES = {
   ".webp": "image/webp",
   ".bmp": "image/bmp",
   ".svg": "image/svg+xml",
+  // office files are downloaded, not shown
+  ...Object.fromEntries("xls xlsx doc docx pdf".split(" ").map((x) => ["." + x, "application/octet-stream"])),
 };
 const mdFiles = (root, dir = root, out = [], depth = 0) => {
   if (depth > 6 || out.length >= 300) return out;
@@ -307,7 +323,7 @@ const inside = (cwd, p) => {
       path.isAbsolute(rel) ||
       rel.split(path.sep).some((s) => s[0] == ".") ||
       !TYPES[path.extname(f).toLowerCase()] ||
-      fs.statSync(f).size > 10e6
+      fs.statSync(f).size > 50e6
     )
       return null;
     return f;
@@ -528,6 +544,8 @@ const startJob = (task, sp, target, role, cwd, use, perm) => {
       "15",
       "--append-system-prompt",
       ASK_RULE,
+      // the output folder is outside the workspace: without this the agent cannot read templates or write results there
+      ...(cfg.outDir && isDir(cfg.outDir) && path.relative(cfg.outDir, cwd) ? ["--add-dir", cfg.outDir] : []),
       ...(prev ? ["--resume", prev] : []),
       ...(use && use.kind == "agent" ? ["--agent", use.name] : []),
     ],
@@ -570,9 +588,7 @@ const startJob = (task, sp, target, role, cwd, use, perm) => {
     if (id.startsWith("r:")) jobSessions.delete(sess.get(key));
     /* hooks may report it again */
     // what this job wrote or changed, for the page to open (another job in the same folder at the same time shows up too)
-    const files = newFiles(cwd, since, "mtimeMs")
-      .filter((f) => inside(cwd, f))
-      .map((f) => path.relative(cwd, f).split(path.sep).join("/"));
+    const files = results(cwd, since);
     const from = cardOf.get(id);
     cardOf.delete(id);
     // on the card before the page hears about the files, even when the job failed
@@ -629,7 +645,7 @@ const readTasks = () => {
 };
 const text = (v, max) => String(v ?? "").slice(0, max);
 // files a card's jobs wrote, newest first. Only names: /file checks each one stays inside the workspace
-const cardFiles = (v) => (Array.isArray(v) ? [...new Set(v.map((f) => text(f, 300)))].slice(0, 20) : []);
+const cardFiles = (v) => (Array.isArray(v) ? [...new Set(v.map((f) => text(f, 300)))].filter(isResult).slice(0, 20) : []);
 // returns the saved board, or null when the page's copy is out of date
 const writeTasks = (ws, j) => {
   const all = readTasks();
@@ -726,7 +742,8 @@ http
         r.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         return r.end(JSON.stringify(mdFiles(cwd)));
       }
-      const f = inside(cwd, u.searchParams.get("p") || "");
+      const p = u.searchParams.get("p") || "",
+        f = p.startsWith(OUT) ? cfg.outDir && inside(cfg.outDir, p.slice(OUT.length)) : inside(cwd, p);
       if (!f) return end(404, "not found");
       // sandbox: an SVG opened directly must not run script on this origin
       r.writeHead(200, {
@@ -855,7 +872,9 @@ http
         r.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         // which cards have a job right now, for the page's overview
         const running = [...cardOf.values()].filter((v) => v.ws == j.ws).map((v) => v.card);
-        return r.end(JSON.stringify({ ...out, running }));
+        // cards saved earlier may still list source and build files
+        const cards = out.cards.map((c) => ({ ...c, files: cardFiles(c.files) }));
+        return r.end(JSON.stringify({ ...out, cards, running }));
       } catch (e) {
         return end(500, e.message);
       }
